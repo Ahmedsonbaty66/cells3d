@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>مجسمات 3D للخلايا والأورام</title>
+<meta name="claude:search" content="تسعة مجسمات تفاعلية ثلاثية الأبعاد لرسومات بيولوجيا الخلية والسرطان. لف المجسم وكبّره وشوفه من قدام وورا وفوق وتحت. Interactive 3D cell and tumour biology models.">
+<style>
+:root{--bg:#f4f3f7;--fg:#1c1b22;--card:#fff;--line:#d8d5df;--acc:#12304f}
+@media (prefers-color-scheme:dark){:root{--bg:#141318;--fg:#eceaf2;--card:#1f1d25;--line:#3a3743;--acc:#8fb6e8}}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--fg);font-family:system-ui,"Segoe UI",Tahoma,sans-serif;display:flex;flex-direction:column;height:100vh;height:100dvh}
+header{padding:8px 10px 0}
+.bar{display:flex;gap:6px;flex-wrap:wrap;padding-bottom:6px}
+.tabs{flex-wrap:nowrap;overflow-x:auto}
+button{font:inherit;font-size:14px;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:6px 11px;cursor:pointer;white-space:nowrap}
+button[aria-pressed=true]{background:var(--acc);color:var(--bg);border-color:var(--acc)}
+#stage{position:relative;flex:1;min-height:240px;overflow:hidden;touch-action:none;direction:ltr}
+#stage canvas{display:block}
+#labels{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.lb{position:absolute;transform:translate(-50%,-50%);font-size:12px;white-space:nowrap;padding:1px 6px;border-radius:5px;background:rgba(255,255,255,.82);color:#1c1b22;direction:ltr}
+.lb.h{font-weight:700;font-size:14px}
+footer{padding:6px 10px;font-size:13px;text-align:center;opacity:.8}
+</style>
+</head>
+<body>
+<header>
+<div class="bar tabs" id="tabs"></div>
+<div class="bar" id="views">
+<button data-v="front">قدام</button><button data-v="back">ورا</button><button data-v="top">فوق</button><button data-v="bottom">تحت</button><button data-v="right">يمين</button><button data-v="left">شمال</button>
+<button id="spin" aria-pressed="false">لف تلقائي</button><button id="names" aria-pressed="true">الأسماء</button><button id="cut" aria-pressed="false" hidden>قطع لرؤية الداخل</button>
+</div>
+</header>
+<div id="stage"><div id="labels"></div></div>
+<footer>اسحب للتدوير · عجلة الماوس أو صباعين للتكبير · زر الماوس اليمين للتحريك</footer>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+const stage=document.getElementById('stage'),labelBox=document.getElementById('labels');
+if(!window.THREE){stage.textContent='مكتبة العرض ثلاثي الأبعاد ماتحملتش، جرّب تعيد تحميل الصفحة.';}
+const V=(x,y,z=0)=>new THREE.Vector3(x,y,z);
+let seed=1;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+const jit=a=>(rnd()-.5)*2*a;
+
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.localClippingEnabled=true;
+stage.prepend(renderer.domElement);
+const camera=new THREE.PerspectiveCamera(35,1,.1,500);
+const controls=new THREE.OrbitControls(camera,renderer.domElement);
+controls.enableDamping=true;controls.autoRotateSpeed=2.5;
+
+let scene,group,labels=[],W,H,S;
+// convert image pixel coordinates to scene coordinates
+const P=(px,py,z=0)=>V((px-W/2)*S,(H/2-py)*S,z);
+
+const mat=(color,o=1,extra={})=>new THREE.MeshStandardMaterial(Object.assign({color,roughness:.65,transparent:o<1,opacity:o,depthWrite:o>=.9},extra));
+function add(geo,m,pos,parent=group){const x=new THREE.Mesh(geo,m);if(pos)x.position.copy(pos);parent.add(x);return x;}
+const ball=(r,m,pos,parent)=>add(new THREE.SphereGeometry(r,32,22),m,pos,parent);
+function rod(a,b,r,m){const d=b.clone().sub(a),x=add(new THREE.CylinderGeometry(r,r,d.length(),10),m,a.clone().add(b).multiplyScalar(.5));x.quaternion.setFromUnitVectors(V(0,1,0),d.normalize());return x;}
+function tube(pts,r,m){return add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts),40,r,8,false),m);}
+function label(text,pos,h){const e=document.createElement('div');e.className='lb'+(h?' h':'');e.textContent=text;labelBox.append(e);labels.push({e,pos});}
+function blob(r,m,pos,amp=.14,f=3){const g=new THREE.SphereGeometry(r,56,40),p=g.attributes.position,v=V(0,0);
+ for(let i=0;i<p.count;i++){v.fromBufferAttribute(p,i);const n=v.clone().normalize();
+  v.multiplyScalar(1+amp*(Math.sin(f*n.x+1.3)*Math.sin(f*n.y+.4)+.6*Math.sin(f*1.7*n.z+n.x*2)));p.setXYZ(i,v.x,v.y,v.z);}
+ g.computeVertexNormals();return add(g,m,pos);}
+function spindleGeo(len,wid){const pts=[];for(let i=0;i<=24;i++){const t=i/24;pts.push(new THREE.Vector2(Math.max(.001,wid/2*Math.pow(Math.sin(Math.PI*t),1.25)),(t-.5)*len));}
+ const g=new THREE.LatheGeometry(pts,24);g.rotateZ(Math.PI/2);g.scale(1,1,.6);return g;}
+function spindle(pos,len,wid,angle,body,nuc){const g=new THREE.Group();g.position.copy(pos);g.rotation.z=angle;group.add(g);
+ add(spindleGeo(len,wid),body,null,g);const n=ball(wid*.24,nuc,null,g);n.scale.set(1.6,1,1.2);return g;}
+function fibonacci(n){const out=[];for(let i=0;i<n;i++){const y=1-2*(i+.5)/n,r=Math.sqrt(1-y*y),a=i*2.39996;out.push(V(Math.cos(a)*r,y,Math.sin(a)*r));}return out;}
+function instances(geo,m,n){const x=new THREE.InstancedMesh(geo,m,n);x.frustumCulled=false;group.add(x);return x;}
+function villi(center,R,n,m,len,rad){const mesh=instances(new THREE.SphereGeometry(1,8,6),m,n),o=new THREE.Object3D();
+ fibonacci(n).forEach((d,i)=>{o.position.copy(center).addScaledVector(d,R+len*.5);o.scale.set(rad,len*(.8+rnd()*.5),rad);
+  o.quaternion.setFromUnitVectors(V(0,1,0),d.clone().add(V(jit(.2),jit(.2),jit(.2))).normalize());o.updateMatrix();mesh.setMatrixAt(i,o.matrix);});}
+function scaleBar(px,py,len,text){rod(P(px,py),P(px+len,py),.03,mat(0x8a8794));label(text,P(px+len/2,py-18));}
+function cross(pos,r,m){rod(pos.clone().add(V(-r,-r)),pos.clone().add(V(r,r)),r*.16,m);rod(pos.clone().add(V(-r,r)),pos.clone().add(V(r,-r)),r*.16,m);}
+function arrow(a,b,m){rod(a,b,.025,m);const d=b.clone().sub(a).normalize(),c=add(new THREE.ConeGeometry(.1,.25,14),m,b);c.quaternion.setFromUnitVectors(V(0,1,0),d);}
+function roundShape(w,h,r){const s=new THREE.Shape(),x=-w/2,y=-h/2;s.moveTo(x+r,y);s.lineTo(x+w-r,y);s.quadraticCurveTo(x+w,y,x+w,y+r);s.lineTo(x+w,y+h-r);s.quadraticCurveTo(x+w,y+h,x+w-r,y+h);s.lineTo(x+r,y+h);s.quadraticCurveTo(x,y+h,x,y+h-r);s.lineTo(x,y+r);s.quadraticCurveTo(x,y,x+r,y);return s;}
+function slab(shape,depth,m,pos){const g=new THREE.ExtrudeGeometry(shape,{depth,bevelEnabled:true,bevelSize:.08,bevelThickness:.08,bevelSegments:3,curveSegments:24});g.translate(0,0,-depth/2);return add(g,m,pos);}
+
+const scenes=[
+{name:'1 · خلية T والورم',bg:0x0d0d0f,w:911,h:585,build(){
+ const skin=mat(0x9d9da1,1),hair=mat(0xc2c2c6,1);
+ const t=P(258,306),u=P(578,292),rt=120*S,ru=209*S;
+ ball(rt,skin,t);ball(ru,skin,u);villi(t,rt,520,hair,.14,.032);villi(u,ru,1100,hair,.18,.048);
+ for(let i=0;i<14;i++){const y=238+i*9.5;tube([P(360,y+jit(4),jit(.7)),P(375,y+jit(7),jit(.8)),P(395,y+jit(4),jit(.7))],.03,hair);}
+ label('T cell',P(175,453));label('tumour cell',P(712,532));scaleBar(32,542,130,'5 µm');}},
+
+{name:'2 · مسحة الدم',bg:0xeee4ea,w:916,h:572,build(){
+ const pts=[[0,0],[.3,.07],[.62,.2],[.85,.3],[1,.14],[1.02,0]],prof=[...pts.map(p=>[p[0],-p[1]]),...pts.slice(0,-1).reverse()].map(p=>new THREE.Vector2(Math.max(.001,p[0]),p[1]));
+ const rbcG=new THREE.LatheGeometry(prof,28);rbcG.rotateX(Math.PI/2);const red=mat(0xd9938c,1,{side:THREE.DoubleSide});
+ [[62,27],[42,50],[88,76],[188,28],[80,108],[8,113],[134,126],[41,190],[61,145],[105,185],[185,181],[228,159],[140,212],[112,232],[205,232],[266,158],[216,228],[6,238],[211,246],[432,6],[418,80],[400,108],[474,111],[427,135],[395,134],[470,140],[342,183],[393,256],[451,253],[308,272],[361,303],[221,330],[550,188],[683,176],[727,153],[802,184],[782,146],[867,111],[891,177],[891,208],[738,234],[677,240],[752,284],[786,302],[835,288],[864,274],[915,374],[818,397],[767,402],[659,392],[651,358],[627,320],[588,335],[520,317],[481,367],[510,373],[550,429],[298,489],[304,514],[342,524],[408,497],[394,467],[293,419],[234,450],[111,395],[125,416],[115,432],[12,437],[14,462],[199,559],[500,570],[554,509],[607,473],[729,479],[765,479],[753,508],[806,493],[877,490],[866,556],[897,551],[797,566],[912,500],[744,43],[768,77],[727,91],[708,55],[676,10],[836,55],[612,80]]
+ .forEach(([x,y])=>{const c=add(rbcG,red,P(x,y,jit(.45)));c.scale.setScalar(17*S);c.rotation.set(jit(.4),jit(.4),0);});
+ const cyto=mat(0x8fa9d6,.45),nuc=mat(0x523078),dot=mat(0x9a7cbc);
+ [[134,38,48],[389,59,35],[529,52,39],[655,56,47],[877,47,47],[260,118,43],[76,193,38],[335,251,37],[466,299,40],[621,275,40],[825,247,35],[350,436,40],[66,511,37],[624,511,44]].forEach(([x,y,r])=>{
+  const c=P(x,y,jit(.3));ball(r*S,cyto,c);blob(r*S*.72,nuc,c,.06,4);for(let i=0;i<2;i++)ball(r*S*.13,dot,c.clone().add(V(jit(r*S*.3),jit(r*S*.3),r*S*(i?-.7:.7))));});
+ const big=P(149,480);ball(1,mat(0x9a84b4,.5),big).scale.set(52*S,37*S,37*S);ball(1,mat(0x8a70a8),big).scale.set(33*S,23*S,23*S);
+ scaleBar(693,524,167,'20 µm');}},
+
+{name:'3 · الكتلة المغلفة',bg:0xc9cac4,w:907,h:581,cut:true,build(){
+ const c=P(449,289),rx=295*S,ry=197*S,rz=197*S,planes=[cutPlane];
+ const inner=mat(0xa3a59e,1,{clippingPlanes:planes}),hi=mat(0x8d8f88,1,{clippingPlanes:planes});
+ const g=new THREE.SphereGeometry(1,14,10),d=.205,spots=[];
+ for(let ix=-15;ix<=15;ix++)for(let iy=-10;iy<=10;iy++)for(let iz=-10;iz<=10;iz++){
+  const x=(ix+(iy&1)*.5)*d+jit(.02),y=iy*d*.9+jit(.02),z=(iz+(iy&1)*.33)*d*.95+jit(.02),q=(x/rx)**2+(y/ry)**2+(z/rz)**2;
+  if(q>.92)continue;
+  // only the outer layer and the middle slab are needed to look solid
+  if(q<.55&&Math.abs(z)>.3)continue;
+  spots.push([c.clone().add(V(x,y,z)),d*(.5+rnd()*.1)]);}
+ const cells=instances(g,inner,spots.length),cores=instances(new THREE.SphereGeometry(d*.17,8,6),hi,spots.length),o=new THREE.Object3D();
+ spots.forEach(([p,k],i)=>{o.position.copy(p);o.scale.setScalar(k);o.updateMatrix();cells.setMatrixAt(i,o.matrix);o.scale.setScalar(1);o.updateMatrix();cores.setMatrixAt(i,o.matrix);});
+ ball(1,mat(0xffffff,.22,{clippingPlanes:planes,side:THREE.DoubleSide}),c).scale.set(rx+.14,ry+.14,rz+.14);
+ const body=mat(0xb4b6ae,.85),n=mat(0x80827c);
+ [[90,8,-.1],[215,8,-.6],[395,8,-.4],[520,52,-1.1],[160,77,.3],[77,126,-.3],[147,124,-.1],[740,83,1.4],[857,99,0],[47,182,.1],[75,238,-.7],[820,214,1.3],[852,269,.1],[94,288,.5],[34,319,-.8],[38,379,0],[824,354,-1.3],[132,431,-.2],[50,488,.9],[212,496,1.3],[849,492,-.8],[895,511,-.9],[392,541,-1],[508,515,1.3],[680,555,-.6],[640,570,-.8],[717,180,-.9],[700,400,.7],[267,110,-.8]]
+ .forEach(([x,y,a],i)=>spindle(P(x,y,(i%2?1:-1)*(.3+rnd()*1.2)-(Math.abs(x-449)<320&&Math.abs(y-289)<220?2.4:0)),125*S,40*S,a,body,n));
+ scaleBar(682,527,167,'100 µm');}},
+
+{name:'4 · نخاع العظم',bg:0xf7f6f9,w:909,h:380,build(){
+ const bone=(x,col)=>{slab(roundShape(262*S,230*S,.2),1.3,mat(col,.28),P(x,192));
+  for(const dx of[-121,121])for(const y of[84,300]){const k=ball(.34,mat(col,.28),P(x+dx,y));k.scale.z=2;}};
+ bone(174,0xe6cfd0);bone(693,0xcfcdd8);
+ slab(roundShape(180*S,55*S,.15),.8,mat(0xc79c9e,.45),P(173,262));
+ const ring=mat(0x12304f),core=mat(0x8d8aa8),line=mat(0x6b7a94);
+ [132,173,214].forEach((x,i)=>{const p=P(x,261,(i-1)*.15);ball(15*S,mat(0xb9c4da,.45),p);for(let a=0;a<3;a++){const t=add(new THREE.TorusGeometry(15*S,.02,8,40),ring,p);if(a==1)t.rotation.x=Math.PI/2;if(a==2)t.rotation.y=Math.PI/2;}ball(6*S,core,p);});
+ [[99,155,-.3],[173,156,.35],[248,154,-.15]].forEach(([x,y,z])=>rod(P(173,240),P(x,y,z),.018,line));
+ ball(17*S,mat(0xbd8583),P(123,100,.4)).scale.set(1,.65,1);ball(17*S,mat(0xbd8583),P(92,133,-.4)).scale.set(1,.65,1);
+ ball(12*S,mat(0xa9afc0),P(162,94,-.35));ball(12*S,mat(0xa9afc0),P(173,130,.35));
+ add(new THREE.OctahedronGeometry(10*S),mat(0x8b8783),P(228,100,.25)).scale.y=.65;add(new THREE.OctahedronGeometry(10*S),mat(0x8b8783),P(252,136,-.25)).scale.y=.65;
+ const clone=mat(0x9d91ad);
+ [[614,136],[653,117],[693,139],[733,117],[772,138],[602,181],[641,167],[681,187],[764,181],[620,230],[660,215],[699,236],[739,214],[779,233],[638,279],[678,264],[718,285],[757,264]]
+ .forEach(([x,y],i)=>{ball(14*S,clone,P(x,y,jit(.2)+[-.45,0,.45][i%3]));});
+ label('normal haematopoiesis',P(172,36),1);label('marrow in leukaemia',P(693,36),1);label('erythrocytes',P(345,128));label('leukocytes',P(339,153));label('platelets',P(333,178));
+ label('the niche',P(173,308));label('one abnormal clone displaces all normal production',P(693,354));}},
+
+{name:'5 · هجرة الـ MSC',bg:0xf7f6f9,w:901,h:380,build(){
+ const navy=mat(0x12304f),red=mat(0x7d2e2e),tum=mat(0xbfb4c4),soft=mat(0xbfb4c4,.55);
+ spindle(P(92,187),110*S,32*S,0,mat(0xb9c8dc,.55),mat(0x7e93b0));
+ tube([P(15,179),P(40,187),P(92,200),P(145,184),P(170,192)],.022,navy);
+ for(let i=0;i<9;i++)rod(P(80+i*14.5,221-i*3.8),P(89+i*14.5,218.6-i*3.8),.018,navy);
+ [[140,167,3],[193,203,3],[207,154,3],[268,136,3.5],[308,167,4],[274,227,3.5],[317,212,4],[320,118,4],[345,224,4.5],[369,185,4.5],[378,103,4.5],[357,143,5]]
+ .forEach(([x,y,r])=>ball(r*S*1.2,mat(0x6f6a80,.2+(x-140)/300),P(x,y,jit(.4))));
+ blob(78*S,soft,P(462,180),.12,3.4);ball(11*S,navy,P(430,149,.2));ball(9*S,navy,P(473,179,-.2));
+ rod(P(567,30),P(567,350),.012,mat(0xb0adb8));
+ const msc=(y,body,n)=>spindle(P(663,y),110*S,32*S,0,mat(body,.6),mat(n));
+ msc(106,0xb9c8dc,0x12304f);rod(P(729,106),P(771,106),.022,navy);blob(27*S,tum,P(805,105),.12,3);
+ for(let i=0;i<15;i++)rod(P(590+i*20,182),P(601+i*20,182),.01,navy);
+ msc(240,0xdcb9b9,0x7d2e2e);blob(72*S,soft,P(790,245),.13,3.2);
+ [[735,225,752,245,762,265],[842,225,830,245,822,268]].forEach(a=>tube([P(a[0],a[1],.2),P(a[2],a[3],0),P(a[4],a[5],-.2)],.028,red));
+ label('migration along the gradient',P(230,28),1);label('two reported outcomes',P(723,28),1);label('MSC · spindle-shaped',P(72,237));label('tumour (source of the signal)',P(464,285));
+ label('payload delivered, tumour regresses',P(723,150));label('tumour growth supported',P(723,348));}},
+
+{name:'6 · مسار التقييم',bg:0xffffff,w:916,h:321,build(){
+ const f=new THREE.Shape([[44,59],[874,59],[718,258],[200,258]].map(([x,y])=>{const p=P(x,y);return new THREE.Vector2(p.x,p.y);}));
+ slab(f,.15,mat(0xb9bcc6,.2),V(0,0,-1));
+ const navy=mat(0x12304f),red=mat(0x7d3a3a),cell=mat(0x97a3b5);
+ const dish=(x,rm)=>{const c=P(x,143),r=66*S;const wall=add(new THREE.CylinderGeometry(r,r,.4,48,1,true),mat(0xbfd3e6,.25,{side:THREE.DoubleSide}),c);
+  add(new THREE.CylinderGeometry(r,r,.04,48),mat(0xdde6f0,.5),c.clone().add(V(0,-.2,0)));
+  for(const d of[-.2,.2]){const t=add(new THREE.TorusGeometry(r,.035,10,64),rm,c.clone().add(V(0,d,0)));t.rotation.x=Math.PI/2;}};
+ dish(193,navy);dish(456,red);dish(723,navy);
+ [[172,144],[193,138],[211,149]].forEach(([x],i)=>ball(.1,cell,P(x,143).add(V(0,-.08,[.2,-.3,.15][i]))));
+ const m=P(455,146);ball(1,mat(0xe3bfc2),m).scale.set(.38,.24,.25);ball(.18,mat(0xe3bfc2),m.clone().add(V(-.36,.01,0)));
+ for(const z of[-.12,.12]){ball(.07,mat(0xd5a5aa),m.clone().add(V(-.4,.18,z)));ball(.022,navy,m.clone().add(V(-.51,.04,z*.6)));}
+ tube([m.clone().add(V(.34,-.08,0)),m.clone().add(V(.52,-.14,.1)),m.clone().add(V(.6,-.05,.25))],.025,mat(0xd5a5aa));
+ const t=add(new THREE.TorusGeometry(.09,.022,8,32),mat(0x5a4a70),m.clone().add(V(.18,.08,.27)));
+ [[-36,.1],[-18,-.3],[0,.3],[18,-.1],[36,.2],[-8,0],[24,.4]].forEach(([dx,z])=>ball(.09,cell,P(723+dx,143).add(V(0,-.1,z))));
+ label('The evaluation pathway',P(456,31),1);
+ [['in vitro','mechanism',193],['animal models','whole organism, with ethical approval',456],['clinical trials','phase I → II → III',723]].forEach(([a,b,x])=>{label(a,P(x,200),1);label(b,P(x,226));});
+ label('many candidates enter; few reach approval',P(456,292));}},
+
+{name:'7 · الخلايا المُنشئة للورم',bg:0xf7f6f9,w:905,h:420,build(){
+ const grey=mat(0xc4bfca),red=mat(0x7d2e2e),navy=mat(0x12304f);
+ const src=p=>{ball(9*S*1.2,red,p);for(let a=0;a<3;a++){const t=add(new THREE.TorusGeometry(19*S,.025,8,40),red,p);if(a==1)t.rotation.x=Math.PI/2;if(a==2)t.rotation.y=Math.PI/2;}ball(19*S,mat(0xffffff,.25),p);};
+ const cells=(list,m)=>list.forEach(([x,y],i)=>ball(13*S,m,P(x,y,[-.45,.35,0,.5,-.3][i%5])));
+ cells([[61,91],[96,83],[129,95],[157,95],[52,130],[120,129],[154,131],[71,168],[105,180],[52,204],[89,206],[157,204]],grey);
+ [[87,119],[138,167],[123,216]].forEach(([x,y],i)=>src(P(x,y,(i-1)*.35)));
+ arrow(P(180,153),P(262,153),mat(0x8b857d));
+ cells([[324,106],[361,137],[337,171]],mat(0xc4bfca,.3));src(P(348,119,.2));src(P(379,165,-.2));arrow(P(410,140),P(452,140),mat(0x8b857d));
+ cells([[505,89],[542,79],[575,92],[484,125],[515,118],[550,130],[514,154],[571,135],[512,192],[545,189]],grey);src(P(522,133,.6));
+ rod(P(612,30),P(612,315),.012,mat(0xb0adb8));
+ cells([[693,95],[727,82],[760,95],[687,130],[752,130],[785,130],[703,167],[737,179],[803,168]],grey);cross(P(718,120,.1),13*S,navy);cross(P(769,168,-.1),13*S,navy);
+ label('the tumour',P(108,31),1);label('bulk removed, source spared',P(420,31),1);label('source removed',P(742,31),1);
+ label('3 initiating cells among dozens',P(103,263));label('relapse',P(527,227),1);label('regrowth from the spared fraction',P(418,263));label('no reservoir remains',P(743,227),1);label('the mass cannot be reconstituted',P(742,263));}},
+
+{name:'8 · الخلايا المغزلية',bg:0xd3d4ce,w:909,h:573,build(){
+ const body=mat(0xb4b6af),n=mat(0x83857f);
+ [[30,55,-.1],[140,58,.65],[255,48,1.15],[290,92,-1.05],[268,8,-.5],[415,57,-.43],[465,55,1.2],[483,25,-.08],[592,125,-1.3],[545,218,.46],[545,291,1.55],[579,358,-1.3],[530,315,-.55],[650,268,1.43],[125,344,-.6],[258,437,.2],[62,498,.12],[167,496,.35],[165,495,-.75],[180,540,-.85],[155,487,-.38],[230,482,.65],[404,495,-.28],[616,498,.07],[732,485,1.28],[825,486,-.27],[870,458,1.42]]
+ .forEach(([x,y,a],i)=>spindle(P(x,y,[-.9,.2,.8,-.3,.55,-.65,0][i%7]+jit(.15)),(a==1.55||x>860?245:335)*S,(x>860?42:52)*S,a,body,n));}},
+
+{name:'9 · التهرب المناعي',bg:0xffffff,w:901,h:320,build(){
+ const tum=mat(0xc3b8c8),navy=mat(0x12304f),pur=mat(0x695a7c),red=mat(0x8a3030),grey=mat(0x8b887f);
+ const tcell=(x,col,rm)=>{const c=P(x,157);ball(30*S,mat(col,.6),c);ball(17*S,mat(col),c);return c;};
+ tcell(86,0xb9c4d6);const a=add(new THREE.TorusGeometry(30*S,.025,10,64),navy,P(86,157));
+ blob(42*S,tum,P(219,159),.1,3);rod(P(116,157),P(167,151),.02,navy);add(new THREE.BoxGeometry(.14,.14,.14),navy,P(172,151));cross(P(219,153,42*S*1.2),17*S,red);
+ tcell(391,0xb9c4d6);add(new THREE.TorusGeometry(30*S,.025,10,64),navy,P(391,157));blob(42*S,tum,P(524,159),.1,3);
+ const e=new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(.15,.15,.15)),new THREE.LineBasicMaterial({color:0x555266}));e.position.copy(P(477,170));group.add(e);
+ tcell(696,0xcfccc4);for(let i=0;i<20;i+=1){const t=add(new THREE.TorusGeometry(30*S,.025,8,8,Math.PI/16),grey,P(696,157));t.rotation.z=i*Math.PI/10;}
+ blob(42*S,tum,P(829,159),.1,3);rod(P(726,157),P(778,157),.035,pur);add(new THREE.BoxGeometry(.19,.19,.19),pur,P(780,157));
+ for(const x of[312,617])rod(P(x,35),P(x,285),.012,mat(0xb0adb8));
+ label('recognised',P(160,47),1);label('invisible',P(465,47),1);label('switched off',P(770,47),1);
+ label('MHC-I displayed, cell killed',P(159,286));label('MHC-I reduced, no engagement',P(465,286));label('PD-L1 engaged, T cell inhibited',P(769,286));}}
+];
+
+const cutPlane=new THREE.Plane(new THREE.Vector3(0,0,-1),100);
+let current=0,dist=20;
+function fit(){
+ const w=stage.clientWidth,h=stage.clientHeight;renderer.setSize(w,h);camera.aspect=w/h;camera.updateProjectionMatrix();
+ const s=scenes[current],t=Math.tan(camera.fov*Math.PI/360);
+ dist=Math.max(s.h*S/2/t,s.w*S/2/(t*camera.aspect))*1.1+1.5;
+}
+const dirs={front:[0,0,1],back:[0,0,-1],top:[0,1,.001],bottom:[0,-1,.001],right:[1,0,0],left:[-1,0,0]};
+function view(v){controls.target.set(0,0,0);camera.position.set(...dirs[v]).normalize().multiplyScalar(dist);controls.update();}
+function load(i){
+ current=i;const s=scenes[i];W=s.w;H=s.h;S=.0125;seed=7;
+ if(scene)scene.traverse(o=>{if(o.geometry)o.geometry.dispose();if(o.material)o.material.dispose();});
+ labels=[];labelBox.innerHTML='';scene=new THREE.Scene();scene.background=new THREE.Color(s.bg);group=new THREE.Group();scene.add(group);
+ scene.add(new THREE.HemisphereLight(0xffffff,0x555566,.75));
+ for(const[p,k]of[[[-4,6,8],.55],[[5,-3,-7],.35]]){const l=new THREE.DirectionalLight(0xffffff,k);l.position.set(...p);scene.add(l);}
+ cutPlane.constant=100;document.getElementById('cut').hidden=!s.cut;document.getElementById('cut').setAttribute('aria-pressed',false);
+ s.build();fit();view('front');
+ [...document.getElementById('tabs').children].forEach((b,j)=>b.setAttribute('aria-pressed',i===j));
+ try{history.replaceState(null,'','#m'+(i+1));}catch(e){}
+}
+scenes.forEach((s,i)=>{const b=document.createElement('button');b.textContent=s.name;b.onclick=()=>load(i);document.getElementById('tabs').append(b);});
+document.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>view(b.dataset.v));
+const toggle=(id,fn)=>{const b=document.getElementById(id);b.onclick=()=>{const on=b.getAttribute('aria-pressed')!=='true';b.setAttribute('aria-pressed',on);fn(on);};};
+toggle('spin',on=>controls.autoRotate=on);toggle('names',on=>labelBox.hidden=!on);toggle('cut',on=>cutPlane.constant=on?0:100);
+new ResizeObserver(()=>{fit();}).observe(stage);
+const start=()=>{const n=+(location.hash.match(/^#m(\d)$/)||[])[1];load(n>=1&&n<=9?n-1:0);};
+addEventListener('hashchange',start);start();
+const tmp=new THREE.Vector3();
+renderer.setAnimationLoop(()=>{controls.update();renderer.render(scene,camera);
+ for(const l of labels){tmp.copy(l.pos).project(camera);l.e.style.display=tmp.z<1?'':'none';l.e.style.left=(tmp.x+1)/2*stage.clientWidth+'px';l.e.style.top=(1-tmp.y)/2*stage.clientHeight+'px';}});
+</script>
+</body>
+</html>
